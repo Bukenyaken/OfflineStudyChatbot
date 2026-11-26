@@ -1,77 +1,250 @@
 import streamlit as st
+import os
 from chatbot import generate_answer
+from retriever import build_search_index
 
 st.set_page_config(
-    page_title="Student Study Portal",
-    page_icon="📚"
+    page_title="Offline Study Chatbot",
+    page_icon="📚",
+    layout="centered"
 )
 
-st.title("📚 Offline Study Chatbot")
-st.write("Welcome! Ask questions using your teacher's uploaded learning materials.")
+DOCUMENT_FOLDER = "documents"
+os.makedirs(DOCUMENT_FOLDER, exist_ok=True)
 
-# Student chat history
+TEACHER_USERNAME = "teacher"
+TEACHER_PASSWORD = "admin123"
+
+# SESSION STATE
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
-# Display previous messages
-for message in st.session_state.messages:
-    with st.chat_message(message["role"]):
+if "teacher_logged_in" not in st.session_state:
+    st.session_state.teacher_logged_in = False
+
+
+# SIDEBAR NAVIGATION
+st.sidebar.title("📚 Offline Study Portal")
+
+page = st.sidebar.radio(
+    "Navigation",
+    ["Student Chat", "Admin Upload"]
+)
+
+st.sidebar.divider()
+st.sidebar.write("Offline learning support.")
+
+
+# ==================================
+# STUDENT CHAT
+# ==================================
+
+if page == "Student Chat":
+
+    st.title("📚 Offline Study Chatbot")
+
+    st.write(
+        "Ask questions using learning materials "
+        "uploaded by your teacher."
+    )
+
+    def display_message(message):
+
         st.write(message["content"])
 
         if message["role"] == "assistant":
+
             if message.get("supported"):
                 st.success("Evidence check: Supported")
-            elif message.get("supported") is False:
+            else:
                 st.warning("Evidence check: Insufficient support")
 
+            st.caption(message.get("message", ""))
+
+            if message.get("sentence_results"):
+
+                with st.expander("View sentence-level evidence"):
+
+                    for item in message["sentence_results"]:
+
+                        st.write(item["sentence"])
+                        st.write(
+                            f"Evidence score: {item['score']}"
+                        )
+
+                        if item["supported"]:
+                            st.success("Supported")
+                        else:
+                            st.warning("Not sufficiently supported")
+
             if message.get("sources"):
-                st.write("Sources:")
+
+                st.write("**Source documents and locations:**")
+
                 for source in message["sources"]:
-                    st.write("-", source)
 
-# Student asks a question
-question = st.chat_input("Ask your study question...")
+                    st.write(
+                        f"- {source['source']} — "
+                        f"{source['location']}"
+                    )
 
-if question:
 
-    st.session_state.messages.append({
-        "role": "user",
-        "content": question
-    })
+    # DISPLAY PREVIOUS CONVERSATIONS
+    for message in st.session_state.messages:
 
-    with st.chat_message("user"):
-        st.write(question)
+        with st.chat_message(message["role"]):
+            display_message(message)
 
-    with st.chat_message("assistant"):
 
-        with st.spinner("Searching your study materials..."):
-            result = generate_answer(question)
+    # STUDENT QUESTION INPUT
+    question = st.chat_input("Ask your study question...")
 
-        st.write(result["answer"])
+    if question:
 
-        if result["supported"]:
-            st.success("Evidence check: Supported")
+        user_message = {
+            "role": "user",
+            "content": question
+        }
+
+        st.session_state.messages.append(user_message)
+
+        with st.chat_message("user"):
+            st.write(question)
+
+        with st.chat_message("assistant"):
+
+            with st.spinner(
+                "Searching study materials and checking evidence..."
+            ):
+
+                result = generate_answer(question)
+
+            assistant_message = {
+                "role": "assistant",
+                "content": result["answer"],
+                "supported": result["supported"],
+                "score": result["score"],
+                "message": result["message"],
+                "sentence_results": result["sentence_results"],
+                "sources": result["sources"]
+            }
+
+            display_message(assistant_message)
+
+            st.session_state.messages.append(assistant_message)
+
+
+    if st.sidebar.button("Clear Chat"):
+        st.session_state.messages = []
+        st.rerun()
+
+
+# ==================================
+# ADMIN UPLOAD
+# ==================================
+
+elif page == "Admin Upload":
+
+    st.title("👩‍🏫 Teacher Dashboard")
+
+    st.write(
+        "Manage learning materials for the Offline Study Chatbot."
+    )
+
+    # TEACHER LOGIN
+    if not st.session_state.teacher_logged_in:
+
+        st.subheader("Teacher Login")
+
+        username = st.text_input("Username")
+
+        password = st.text_input(
+            "Password",
+            type="password"
+        )
+
+        if st.button("Login"):
+
+            if (
+                username == TEACHER_USERNAME
+                and password == TEACHER_PASSWORD
+            ):
+
+                st.session_state.teacher_logged_in = True
+                st.rerun()
+
+            else:
+                st.error("Incorrect username or password.")
+
+    # TEACHER DASHBOARD
+    else:
+
+        st.success("Welcome, Teacher!")
+
+        st.subheader("Upload Learning Materials")
+
+        uploaded_files = st.file_uploader(
+            "Select PDF or PowerPoint files",
+            type=["pdf", "pptx"],
+            accept_multiple_files=True
+        )
+
+        if st.button("Upload Documents"):
+
+            if uploaded_files:
+
+                for uploaded_file in uploaded_files:
+
+                    file_path = os.path.join(
+                        DOCUMENT_FOLDER,
+                        os.path.basename(uploaded_file.name)
+                    )
+
+                    with open(file_path, "wb") as file:
+                        file.write(uploaded_file.getbuffer())
+
+                st.success("Documents uploaded successfully!")
+
+            else:
+                st.warning("Please select at least one document.")
+
+        st.divider()
+
+        st.subheader("Update Chatbot Knowledge Base")
+
+        st.write(
+            "After uploading learning materials, click below "
+            "to make them available to the chatbot."
+        )
+
+        if st.button("Update Knowledge Base"):
+
+            with st.spinner("Processing learning materials..."):
+
+                build_search_index()
+
+            st.success(
+                "Chatbot knowledge base updated successfully!"
+            )
+
+        st.divider()
+
+        st.subheader("Uploaded Learning Materials")
+
+        files = [
+            file for file in os.listdir(DOCUMENT_FOLDER)
+            if file.lower().endswith((".pdf", ".pptx"))
+        ]
+
+        if files:
+
+            for file in files:
+                st.write("📄", file)
+
         else:
-            st.warning("Evidence check: Insufficient support")
+            st.info("No learning materials uploaded yet.")
 
-        st.caption(f"Evidence score: {result['score']}")
+        if st.button("Logout"):
 
-        if result["sources"]:
-            st.write("Sources:")
-            for source in result["sources"]:
-                st.write("-", source)
-
-    st.session_state.messages.append({
-        "role": "assistant",
-        "content": result["answer"],
-        "supported": result["supported"],
-        "sources": result["sources"]
-    })
-
-# Clear chat history
-if st.sidebar.button("Clear Chat"):
-    st.session_state.messages = []
-    st.rerun()
-
-st.sidebar.title("Student Portal")
-st.sidebar.write("Study using approved learning materials.")
+            st.session_state.teacher_logged_in = False
+            st.rerun()
